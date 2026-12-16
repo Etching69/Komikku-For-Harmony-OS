@@ -1,0 +1,19 @@
+# Komikku HarmonyOS 模块混淆规则
+#
+# 重要：本工程采用「静态书源 + 声明式 JSON/HTML 规则」架构。
+#   - 用户自行导入的外部规则包 / 远程规则仓库
+#   - 备份快照 BackupSnapshot
+# 这些数据在运行时由 JSON.parse 生成，SourceEngine 通过字符串路径
+# （readPath / field / capture）动态访问属性。开启属性混淆会让
+# ArkTS 侧字段名与规则中的键不一致，导致书源解析、导入和备份恢复失效。
+# 因此本模块禁止启用 -enable-property-obfuscation，且 release 构建中
+# obfuscation.ruleOptions.enable 保持为 false。
+#
+# 若将来确需开启混淆，必须先为全部规则字段建立 -keep-property-name 白名单
+# 并补充书源解析、导入、备份恢复的回归测试，再逐项评估。
+#
+# 详见：https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/source-obfuscation
+
+-enable-toplevel-obfuscation
+-enable-filename-obfuscation
+-enable-export-obfuscation

@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "storeFile": "E:/harmonybuild/sign/komikku.p12",
+          "storePassword": "0000001B16AF4EE5C58A0B142559F94CF13A687AA0986C0F60306F3F522485331B89C4972F80B40D202600",
+          "keyAlias": "komikku_release_20261128",
+          "keyPassword": "0000001BBFF6C5AB3CE399F65DF4941A0D7CC611844EA7EB7617A8F9574A6765BEA6B66223DA02664D36E2",
+          "signAlg": "SHA256withECDSA",
+          "profile": "E:/harmonybuild/sign/komikku_release_v1_20261128Release.p7b",
+          "certpath": "E:/harmonybuild/sign/komikku_release_v1_20261128.cer"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "targetSdkVersion": "6.1.1(24)",
+        "compatibleSdkVersion": "6.1.1(24)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug",
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

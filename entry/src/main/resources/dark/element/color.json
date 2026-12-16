@@ -1,0 +1,44 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#101114"
+    },
+    {
+      "name": "background",
+      "value": "#101216"
+    },
+    {
+      "name": "surface",
+      "value": "#1A1D24"
+    },
+    {
+      "name": "card",
+      "value": "#1A1D24"
+    },
+    {
+      "name": "primary",
+      "value": "#7DA2FF"
+    },
+    {
+      "name": "text",
+      "value": "#F2F4F8"
+    },
+    {
+      "name": "text_secondary",
+      "value": "#9AA3B2"
+    },
+    {
+      "name": "success",
+      "value": "#4ADE80"
+    },
+    {
+      "name": "warning",
+      "value": "#FBBF24"
+    },
+    {
+      "name": "reader_bg",
+      "value": "#000000"
+    }
+  ]
+}

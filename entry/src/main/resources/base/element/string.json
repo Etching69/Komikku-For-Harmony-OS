@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Komikku 漫画阅读器主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Komikku 漫画浏览、书库与阅读入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Komikku"
+    },
+    {
+      "name": "permission_internet_reason",
+      "value": "用于访问用户自行导入的在线图源与规则仓库"
+    },
+    {
+      "name": "permission_network_reason",
+      "value": "用于判断网络状态，避免在无网络或仅移动数据环境下触发书库更新与章节下载"
+    }
+  ]
+}
