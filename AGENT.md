@@ -30,7 +30,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `entry/src/main/ets/pages/Index.ets` | 全部页面、导航、书架/更新/历史/浏览/更多 UI、阅读器交互 |
+| `entry/src/main/ets/pages/Index.ets` | 全部页面、导航、书架/历史/浏览/更多 UI、阅读器交互 |
 | `entry/src/main/ets/services/AppServices.ets` | 单例服务入口；初始化首选项、数据库、任务调度；清理旧内置图源 |
 | `entry/src/main/ets/model/Models.ets` | 数据模型与默认空白规则工厂，不包含具体站点规则 |
 | `entry/src/main/ets/data/Database.ets` | relationalStore 表结构、CRUD、备份/恢复 |

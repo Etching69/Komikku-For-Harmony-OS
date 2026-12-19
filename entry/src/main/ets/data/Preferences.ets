@@ -1,7 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 
-const STORE_NAME: string = 'komikku_settings';
+export const PREFERENCES_STORE_NAME: string = 'komikku_settings';
 
 /**
  * Android SharedPreferences / AndroidPreferenceStore 的等价实现。
@@ -12,7 +12,7 @@ export class AppPreferences {
 
   async init(context: common.Context): Promise<void> {
     if (this.store === undefined) {
-      this.store = await preferences.getPreferences(context, STORE_NAME);
+      this.store = await preferences.getPreferences(context, PREFERENCES_STORE_NAME);
     }
   }
 

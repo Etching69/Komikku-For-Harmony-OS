@@ -571,6 +571,44 @@ export class KomikkuDatabase {
     return result;
   }
 
+  /** 历史页按漫画去重：同一漫画只保留最近一条记录，页码取最后阅读页。 */
+  async getHistoryByManga(limit: number): Promise<HistoryEntry[]> {
+    const raw: HistoryEntry[] = await this.getHistory(100000);
+    const seen: string[] = [];
+    const result: HistoryEntry[] = [];
+    for (let i = 0; i < raw.length && result.length < limit; i++) {
+      const key: string = `${raw[i].mangaId}`;
+      if (seen.indexOf(key) >= 0) {
+        continue;
+      }
+      seen.push(key);
+      result.push(raw[i]);
+    }
+    return result;
+  }
+
+  /** 阅读翻页时同步更新该漫画最近一条历史记录的页码与时间。 */
+  async updateHistoryProgress(mangaId: number, chapterId: number, page: number): Promise<void> {
+    const store: relationalStore.RdbStore = this.ensure();
+    const values: ValuesBucket = {
+      last_page_read: page,
+      read_at: Date.now()
+    };
+    const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates('history');
+    predicates.equalTo('manga_id', mangaId);
+    const updated: number = await store.update(values, predicates);
+    if (updated === 0) {
+      await this.addHistory({
+        id: 0,
+        mangaId: mangaId,
+        chapterId: chapterId,
+        readAt: Date.now(),
+        lastPageRead: page,
+        sessionDuration: 0
+      });
+    }
+  }
+
   async addHistory(entry: HistoryEntry): Promise<void> {
     const values: ValuesBucket = {
       manga_id: entry.mangaId,

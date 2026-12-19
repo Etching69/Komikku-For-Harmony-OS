@@ -2,6 +2,7 @@ import { mediaquery, promptAction } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileUri } from '@kit.CoreFileKit';
 import { AppServices } from '../services/AppServices';
+import { applyColorMode, DARK_MODE_PREF, isDarkColorMode, syncSystemBars } from '../common/Theme';
 import {
   Category,
   Chapter,
@@ -34,6 +35,13 @@ function copyReaderSettings(settings: ReaderSettings): ReaderSettings {
   };
 }
 
+/** 图源内容页顶部搜索区完全展开时的高度（vp）。 */
+const SOURCE_HEADER_FULL_HEIGHT: number = 192;
+/** 底部导航栏高度（vp）。 */
+const BOTTOM_NAV_HEIGHT: number = 64;
+/** 滚动多少距离后完全收起/展开顶部搜索区与底部导航栏。 */
+const SOURCE_CHROME_SCROLL_DISTANCE: number = 140;
+
 @Entry
 @Component
 struct Index {
@@ -48,7 +56,6 @@ struct Index {
   @State errorDialogMessage: string = '';
   @State library: Manga[] = [];
   @State allMangas: Manga[] = [];
-  @State updates: Chapter[] = [];
   @State history: HistoryEntry[] = [];
   @State browseResults: Manga[] = [];
   @State chapters: Chapter[] = [];
@@ -84,6 +91,13 @@ struct Index {
   @State browsePage: number = 0;
   @State browseHasMore: boolean = false;
   @State browseMode: number = 0;
+  @State browsingSourceId: string = '';
+  @State sourceManageVisible: boolean = false;
+  @State browseError: string = '';
+  @State historyViewMode: number = 0;
+  /** 图源内容页滚动收起进度：0 完全展开，1 完全收起。 */
+  @State sourceChromeCollapse: number = 0;
+  @State darkMode: boolean = false;
 
   private services: AppServices | undefined = undefined;
   private pendingDeleteSourceId: string = '';
@@ -129,6 +143,15 @@ struct Index {
       this.currentManga = undefined;
       return true;
     }
+    if (this.browsingSourceId.length > 0) {
+      this.browsingSourceId = '';
+      this.sourceChromeCollapse = 0;
+      return true;
+    }
+    if (this.sourceManageVisible) {
+      this.sourceManageVisible = false;
+      return true;
+    }
     return false;
   }
 
@@ -140,6 +163,11 @@ struct Index {
 
   // Tab 切换：内容横向淡入 + 选中指示条平移到目标按键下方。
   private switchTab(index: number): void {
+    if (this.browsingSourceId.length > 0 || this.sourceManageVisible) {
+      this.browsingSourceId = '';
+      this.sourceManageVisible = false;
+      this.sourceChromeCollapse = 0;
+    }
     if (index === this.selectedTab) {
       return;
     }
@@ -155,7 +183,7 @@ struct Index {
   }
 
   private navIndicatorXFor(index: number): number {
-    const slot: number = this.navBarWidth > 0 ? this.navBarWidth / 5 : 60;
+    const slot: number = this.navBarWidth > 0 ? this.navBarWidth / 4 : 90;
     return index * slot;
   }
 
@@ -208,6 +236,8 @@ struct Index {
     await this.run(async (): Promise<void> => {
       const services: AppServices = await AppServices.ready();
       this.services = services;
+      this.darkMode = isDarkColorMode();
+      void syncSystemBars(this.darkMode);
       await this.refreshAll();
       await this.handlePendingDeepLink();
       this.statusMessage = '就绪';
@@ -219,8 +249,7 @@ struct Index {
     this.services = services;
     this.library = await services.db.getFavorites();
     this.allMangas = await services.db.getAllMangas();
-    this.updates = await services.db.getRecentChapters(100);
-    this.history = await services.db.getHistory(100);
+    this.history = await services.db.getHistoryByManga(100);
     this.sources = await services.db.getSources();
     this.categories = await services.db.getCategories();
     this.savedSearches = await services.db.getSavedSearches();
@@ -247,8 +276,9 @@ struct Index {
     }
     await services.prefs.remove('pending_import');
     this.importUrl = uri;
-    this.switchTab(TabKey.BROWSE);
-    this.statusMessage = '已收到导入链接，请在浏览页确认导入';
+    this.switchTab(TabKey.MORE);
+    this.sourceManageVisible = true;
+    this.statusMessage = '已收到导入链接，请在图源管理中确认导入';
   }
 
   private currentSource(): SourceRecord | undefined {
@@ -258,6 +288,99 @@ struct Index {
       }
     }
     return undefined;
+  }
+
+  /** 图源 logo 缺省时的首字显示：取名称第一个字符，空名用 '?'。 */
+  private sourceInitial(name: string): string {
+    const trimmed: string = name.trim();
+    return trimmed.length > 0 ? trimmed.charAt(0).toUpperCase() : '?';
+  }
+
+  /** 无 logo 时按图源 id 稳定映射到纯色背景。 */
+  private sourceLogoColor(seed: string): string {
+    const palette: string[] = ['#2F6BFF', '#E5484D', '#12A594', '#F76808', '#8E4EC6', '#0E7C7B', '#D6409F', '#3E63DD'];
+    let hash: number = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+    }
+    return palette[hash % palette.length];
+  }
+
+  /** 当前图源内容页的图源名称；未打开时返回空串。 */
+  private browsingSourceName(): string {
+    for (let i = 0; i < this.sources.length; i++) {
+      if (this.sources[i].id === this.browsingSourceId) {
+        return this.sources[i].name;
+      }
+    }
+    return '';
+  }
+
+  /** 点击图源列表项：进入图源内容页并自动加载热门。 */
+  private openSourceContent(source: SourceRecord): void {
+    this.selectedSourceId = source.id;
+    this.browsingSourceId = source.id;
+    this.sourceChromeCollapse = 0;
+    this.browseResults = [];
+    this.browsePage = 0;
+    this.browseHasMore = false;
+    this.browseMode = 0;
+    this.searchQuery = '';
+    this.newSearchName = '';
+    this.browseError = '';
+    void this.browse(0, true);
+  }
+
+  /** 示例模板图源只在“更多 > 图源管理”展示，不进入浏览页的图源列表。 */
+  private isTemplateSource(source: SourceRecord): boolean {
+    if (source.id === 'html-rule-template' || source.id === 'json-rule-template') {
+      return true;
+    }
+    return source.name.indexOf('规则模板') >= 0;
+  }
+
+  private browseSources(): SourceRecord[] {
+    const result: SourceRecord[] = [];
+    for (let i = 0; i < this.sources.length; i++) {
+      if (!this.isTemplateSource(this.sources[i])) {
+        result.push(this.sources[i]);
+      }
+    }
+    return result;
+  }
+
+  /** 暗色模式开关：持久化选择并立即切换应用配色。 */
+  private async setDarkMode(enabled: boolean): Promise<void> {
+    this.darkMode = enabled;
+    try {
+      const services: AppServices = this.services === undefined ? await AppServices.ready() : this.services;
+      this.services = services;
+      await services.prefs.putString(DARK_MODE_PREF, enabled ? 'dark' : 'light');
+      applyColorMode(enabled);
+      void syncSystemBars(enabled);
+      this.statusMessage = enabled ? '已开启暗色模式' : '已关闭暗色模式';
+    } catch (err) {
+      this.darkMode = !enabled;
+      this.reportError('切换暗色模式失败', err as Object);
+    }
+  }
+
+  /** 图源内容页漫画流滚动：向下浏览收起上下栏，向上浏览逐步展开。 */
+  private handleSourceContentScroll(scrollOffset: number): void {
+    if (scrollOffset === 0 || (scrollOffset > 0 && this.sourceChromeCollapse >= 1) ||
+      (scrollOffset < 0 && this.sourceChromeCollapse <= 0)) {
+      return;
+    }
+    let next: number = this.sourceChromeCollapse + scrollOffset / SOURCE_CHROME_SCROLL_DISTANCE;
+    if (next < 0) {
+      next = 0;
+    } else if (next > 1) {
+      next = 1;
+    }
+    const rounded: number = Math.round(next * 1000) / 1000;
+    if (rounded !== this.sourceChromeCollapse) {
+      this.sourceChromeCollapse = rounded;
+    }
   }
 
   private filteredLibrary(): Manga[] {
@@ -361,6 +484,11 @@ struct Index {
       return original;
     }
     return this.titleFromMangaUrl(manga.url);
+  }
+
+  private historyCover(mangaId: number): string {
+    const manga: Manga | undefined = this.findMangaById(mangaId);
+    return manga === undefined ? '' : manga.cover;
   }
 
   /** 标题为空或退化成 URL 时，用用户导入的当前图源重新解析详情。 */
@@ -526,10 +654,12 @@ struct Index {
   }
 
   private async browse(mode: number, reset: boolean): Promise<void> {
-    await this.run(async (): Promise<void> => {
+    this.busy = true;
+    try {
       const services: AppServices = this.services === undefined ? await AppServices.ready() : this.services;
       const source: SourceRecord | undefined = this.currentSource();
       if (source === undefined) {
+        this.browseError = '';
         this.statusMessage = '请先选择或导入一个图源';
         return;
       }
@@ -542,12 +672,22 @@ struct Index {
       } else {
         result = await services.engine.getPopularManga(source.rule, page);
       }
+      this.browseError = '';
       this.browseMode = mode;
       this.browsePage = page;
       this.browseHasMore = result.hasNextPage;
       this.browseResults = reset ? result.items : this.browseResults.concat(result.items);
+      if (reset) {
+        this.sourceChromeCollapse = 0;
+      }
       this.statusMessage = `图源 ${source.name} 返回 ${result.items.length} 条结果`;
-    });
+    } catch (err) {
+      // 图源请求失败改为页内提示，不弹阻塞式错误弹窗（示例模板图源等 404 场景）。
+      this.browseError = this.errorText(err as Object);
+      this.statusMessage = '图源请求失败';
+    } finally {
+      this.busy = false;
+    }
   }
 
   private async openManga(manga: Manga): Promise<void> {
@@ -728,17 +868,9 @@ struct Index {
       return;
     }
     const services: AppServices = this.services === undefined ? await AppServices.ready() : this.services;
-    const isLast: boolean = index >= chapter.pages.length - 1;
-    await services.db.setChapterProgress(chapter.id, index, isLast);
-    if (isLast && !services.reader.incognito) {
-      await services.db.addHistory({
-        id: 0,
-        mangaId: chapter.mangaId,
-        chapterId: chapter.id,
-        readAt: Date.now(),
-        lastPageRead: index,
-        sessionDuration: 0
-      });
+    await services.db.setChapterProgress(chapter.id, index, index >= chapter.pages.length - 1);
+    if (!services.reader.incognito) {
+      await services.db.updateHistoryProgress(chapter.mangaId, chapter.id, index);
     }
   }
 
@@ -1032,21 +1164,20 @@ struct Index {
       if (this.selectedSourceId === id) {
         this.selectedSourceId = '';
       }
+      if (this.browsingSourceId === id) {
+        this.browsingSourceId = '';
+      }
       await this.refreshAll();
       this.statusMessage = '已删除图源';
     });
   }
 
   @Builder
-  EmptyState(message: string) {
+  EmptyState() {
     Column() {
-      Text('暂无内容')
+      Text('此处空空如也')
         .fontSize(18)
         .fontColor($r('app.color.text_secondary'))
-      Text(message)
-        .fontSize(13)
-        .fontColor($r('app.color.text_secondary'))
-        .margin({ top: 8 })
     }
     .width('100%')
     .height(160)
@@ -1111,7 +1242,6 @@ struct Index {
   NavigationRail() {
     Column() {
       this.NavigationButton(TabKey.LIBRARY, '书架')
-      this.NavigationButton(TabKey.UPDATES, '更新')
       this.NavigationButton(TabKey.HISTORY, '历史')
       this.NavigationButton(TabKey.BROWSE, '浏览')
       this.NavigationButton(TabKey.MORE, '更多')
@@ -1128,14 +1258,13 @@ struct Index {
     Stack({ alignContent: Alignment.BottomStart }) {
       // 选中指示条：随 navIndicatorX 平移到底部对应按键下方。
       Column()
-        .width(this.navBarWidth > 0 ? this.navBarWidth / 5 - 8 : 52)
+        .width(this.navBarWidth > 0 ? this.navBarWidth / 4 - 8 : 67)
         .height(3)
         .margin({ left: this.navIndicatorX + 4, bottom: 2 })
         .borderRadius(2)
         .backgroundColor($r('app.color.primary'))
       Row() {
         this.NavigationButton(TabKey.LIBRARY, '书架', true)
-        this.NavigationButton(TabKey.UPDATES, '更新', true)
         this.NavigationButton(TabKey.HISTORY, '历史', true)
         this.NavigationButton(TabKey.BROWSE, '浏览', true)
         this.NavigationButton(TabKey.MORE, '更多', true)
@@ -1159,13 +1288,17 @@ struct Index {
   @Builder
   ContentPane() {
     Stack() {
-      if (this.selectedTab === TabKey.LIBRARY) {
+      if (this.browsingSourceId.length > 0) {
+        Column() { this.SourceContentPane() }
+          .id('pane_source_content')
+          .transition(TransitionEffect.translate({ x: 24 }).combine(TransitionEffect.OPACITY))
+      } else if (this.sourceManageVisible) {
+        Column() { this.SourceManagePane() }
+          .id('pane_source_manage')
+          .transition(TransitionEffect.translate({ x: 24 }).combine(TransitionEffect.OPACITY))
+      } else if (this.selectedTab === TabKey.LIBRARY) {
         Column() { this.LibraryPane() }
           .id('pane_library')
-          .transition(TransitionEffect.translate({ x: 24 }).combine(TransitionEffect.OPACITY))
-      } else if (this.selectedTab === TabKey.UPDATES) {
-        Column() { this.UpdatesPane() }
-          .id('pane_updates')
           .transition(TransitionEffect.translate({ x: 24 }).combine(TransitionEffect.OPACITY))
       } else if (this.selectedTab === TabKey.HISTORY) {
         Column() { this.HistoryPane() }
@@ -1270,7 +1403,7 @@ struct Index {
       .width('100%')
       .padding({ left: 12, right: 12, top: 12 })
       if (this.filteredLibrary().length === 0) {
-        this.EmptyState('从浏览页导入图源、图库或本地漫画后，收藏会出现在这里')
+        this.EmptyState()
       } else {
         Grid() {
           ForEach(this.filteredLibrary(), (manga: Manga) => {
@@ -1352,45 +1485,46 @@ struct Index {
   }
 
   @Builder
-  UpdatesPane() {
+  HistoryIconCard(entry: HistoryEntry) {
     Column() {
-      Row() {
-        Button('检查更新')
-          .fontSize(12)
-          .height(38)
-          .backgroundColor($r('app.color.primary'))
-          .fontColor(Color.White)
-          .onClick(() => {
-            void this.refreshLibrary();
-          })
-        Button(`排序：${this.chapterSortAsc ? '升序' : '降序'}`)
-          .fontSize(12)
-          .height(38)
-          .margin({ left: 8 })
-          .backgroundColor($r('app.color.card'))
-          .fontColor($r('app.color.text'))
-          .onClick(() => {
-            this.chapterSortAsc = !this.chapterSortAsc;
-          })
-      }
-      .width('100%')
-      .padding(12)
-      if (this.updates.length === 0) {
-        this.EmptyState('章节更新会显示在这里')
+      if (this.historyCover(entry.mangaId).length > 0) {
+        Image(this.displayPath(this.historyCover(entry.mangaId)))
+          .width('100%')
+          .height(140)
+          .objectFit(ImageFit.Cover)
+          .borderRadius(10)
       } else {
-        List({ space: 8 }) {
-          ForEach(this.updates, (chapter: Chapter) => {
-            ListItem() {
-              this.ChapterRow(chapter)
-            }
-          }, (chapter: Chapter) => `${chapter.id}`)
+        Column() {
+          Text('漫画封面')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
         }
-        .layoutWeight(1)
-        .padding({ left: 12, right: 12 })
+        .width('100%')
+        .height(140)
+        .borderRadius(10)
+        .backgroundColor($r('app.color.card'))
+        .justifyContent(FlexAlign.Center)
       }
+      Text(this.mangaTitle(entry.mangaId))
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .margin({ top: 8 })
+      Text(`第 ${entry.lastPageRead + 1} 页`)
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .maxLines(1)
+        .margin({ top: 4 })
     }
     .width('100%')
-    .height('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor($r('app.color.card'))
+    .onClick(() => {
+      void this.openHistoryEntry(entry);
+    })
   }
 
   @Builder
@@ -1402,9 +1536,27 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text'))
           .layoutWeight(1)
+        Button('列表')
+          .fontSize(12)
+          .height(32)
+          .backgroundColor(this.historyViewMode === 0 ? $r('app.color.primary') : $r('app.color.card'))
+          .fontColor(this.historyViewMode === 0 ? Color.White : $r('app.color.text'))
+          .onClick(() => {
+            this.historyViewMode = 0;
+          })
+        Button('图标')
+          .fontSize(12)
+          .height(32)
+          .margin({ left: 6 })
+          .backgroundColor(this.historyViewMode === 1 ? $r('app.color.primary') : $r('app.color.card'))
+          .fontColor(this.historyViewMode === 1 ? Color.White : $r('app.color.text'))
+          .onClick(() => {
+            this.historyViewMode = 1;
+          })
         Button('清空')
           .fontSize(12)
-          .height(34)
+          .height(32)
+          .margin({ left: 6 })
           .backgroundColor($r('app.color.card'))
           .fontColor($r('app.color.text'))
           .onClick(() => {
@@ -1414,7 +1566,20 @@ struct Index {
       .width('100%')
       .padding(12)
       if (this.history.length === 0) {
-        this.EmptyState('阅读章节后会记录历史')
+        this.EmptyState()
+      } else if (this.historyViewMode === 1) {
+        Grid() {
+          ForEach(this.history, (entry: HistoryEntry) => {
+            GridItem() {
+              this.HistoryIconCard(entry)
+            }
+          }, (entry: HistoryEntry) => `${entry.mangaId}`)
+        }
+        .columnsTemplate('1fr 1fr')
+        .columnsGap(10)
+        .rowsGap(10)
+        .padding(12)
+        .layoutWeight(1)
       } else {
         List({ space: 8 }) {
           ForEach(this.history, (entry: HistoryEntry) => {
@@ -1425,6 +1590,8 @@ struct Index {
                     Text(this.mangaTitle(entry.mangaId))
                       .fontSize(15)
                       .fontColor($r('app.color.text'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(`第 ${entry.lastPageRead + 1} 页 · ${new Date(entry.readAt).toLocaleString()}`)
                       .fontSize(12)
                       .fontColor($r('app.color.text_secondary'))
@@ -1446,7 +1613,7 @@ struct Index {
                 void this.openHistoryEntry(entry);
               })
             }
-          }, (entry: HistoryEntry) => `${entry.id}`)
+          }, (entry: HistoryEntry) => `${entry.mangaId}`)
         }
         .layoutWeight(1)
         .padding({ left: 12, right: 12 })
@@ -1458,120 +1625,152 @@ struct Index {
 
   @Builder
   BrowsePane() {
+    Column() {
+      Text('图源')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text'))
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 12, bottom: 8 })
+      if (this.browseSources().length === 0) {
+        this.EmptyState()
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.browseSources(), (source: SourceRecord) => {
+            ListItem() {
+              Row() {
+                Stack() {
+                  Text(this.sourceInitial(source.name))
+                    .fontSize(19)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Color.White)
+                }
+                .width(46)
+                .height(46)
+                .borderRadius(10)
+                .backgroundColor(this.sourceLogoColor(source.id))
+                Text(source.name)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                  .margin({ left: 12 })
+                if (!source.enabled) {
+                  Text('已停用')
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_secondary'))
+                    .margin({ right: 6 })
+                }
+                Text('›')
+                  .fontSize(18)
+                  .fontColor($r('app.color.text_secondary'))
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+              .backgroundColor($r('app.color.card'))
+              .borderRadius(12)
+              .onClick(() => {
+                this.openSourceContent(source);
+              })
+            }
+          }, (source: SourceRecord) => source.id)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 12 })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  SourceManagePane() {
     Scroll() {
       Column() {
-        Text('图源与导入')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
+        Row() {
+          Button('‹ 返回')
+            .fontSize(12)
+            .height(34)
+            .backgroundColor($r('app.color.card'))
+            .fontColor($r('app.color.text'))
+            .onClick(() => {
+              this.sourceManageVisible = false;
+            })
+          Text('图源管理')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text'))
+            .margin({ left: 10 })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .margin({ bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+        Text('已导入图源')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text'))
           .margin({ bottom: 8 })
         if (this.sources.length === 0) {
-          this.EmptyState('尚未导入任何声明式图源')
+          this.EmptyState()
         } else {
-          Scroll() {
+          ForEach(this.sources, (source: SourceRecord) => {
             Row() {
-              ForEach(this.sources, (source: SourceRecord) => {
-                Button(`${source.enabled ? '●' : '○'} ${source.name}`)
-                  .fontSize(11)
-                  .height(34)
-                  .margin({ right: 6, bottom: 6 })
-                  .flexShrink(0)
-                  .backgroundColor(this.selectedSourceId === source.id ? $r('app.color.primary') : $r('app.color.card'))
-                  .fontColor(this.selectedSourceId === source.id ? Color.White : $r('app.color.text'))
-                  .onClick(() => {
-                    this.selectedSourceId = source.id;
-                  })
-              }, (source: SourceRecord) => source.id)
-            }
-            .width('auto')
-          }
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .width('100%')
-          .height(46)
-          .margin({ bottom: 4 })
-        }
-        Row() {
-          TextInput({ text: this.searchQuery, placeholder: '搜索漫画' })
-            .layoutWeight(1)
-            .height(40)
-            .onChange((value: string) => {
-              this.searchQuery = value;
-            })
-          Button('搜索')
-            .fontSize(12)
-            .height(40)
-            .margin({ left: 6 })
-            .backgroundColor($r('app.color.primary'))
-            .fontColor(Color.White)
-            .onClick(() => {
-              void this.browse(2, true);
-            })
-        }
-        .width('100%')
-        .margin({ top: 8 })
-        Row() {
-          Button('热门')
-            .fontSize(12)
-            .height(36)
-            .layoutWeight(1)
-            .backgroundColor($r('app.color.card'))
-            .fontColor($r('app.color.text'))
-            .onClick(() => {
-              void this.browse(0, true);
-            })
-          Button('最新')
-            .fontSize(12)
-            .height(36)
-            .layoutWeight(1)
-            .backgroundColor($r('app.color.card'))
-            .fontColor($r('app.color.text'))
-            .onClick(() => {
-              void this.browse(1, true);
-            })
-          Button('加载更多')
-            .fontSize(12)
-            .height(36)
-            .layoutWeight(1)
-            .backgroundColor($r('app.color.card'))
-            .fontColor($r('app.color.text'))
-            .onClick(() => {
-              void this.browse(this.browseMode, false);
-            })
-          Button('保存搜索')
-            .fontSize(12)
-            .height(36)
-            .layoutWeight(1)
-            .backgroundColor($r('app.color.card'))
-            .fontColor($r('app.color.text'))
-            .onClick(() => {
-              void this.saveCurrentSearch();
-            })
-        }
-        .width('100%')
-        .margin({ top: 8 })
-        TextInput({ text: this.newSearchName, placeholder: '保存搜索名称（可选）' })
-          .width('100%')
-          .height(38)
-          .margin({ top: 8 })
-          .onChange((value: string) => {
-            this.newSearchName = value;
-          })
-        if (this.browseResults.length === 0) {
-          this.EmptyState('选择图源后使用热门、最新或搜索获取漫画')
-        } else {
-          Grid() {
-            ForEach(this.browseResults, (manga: Manga) => {
-              GridItem() {
-                this.MangaCard(manga)
+              Stack() {
+                Text(this.sourceInitial(source.name))
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Color.White)
               }
-            }, (manga: Manga) => `${manga.url}-${manga.title}`)
-          }
-          .columnsTemplate(this.gridColumns())
-          .columnsGap(10)
-          .rowsGap(10)
-          .height(this.isWide ? 520 : 420)
-          .margin({ top: 8 })
+              .width(36)
+              .height(36)
+              .borderRadius(8)
+              .backgroundColor(this.sourceLogoColor(source.id))
+              Column() {
+                Text(source.name)
+                  .fontSize(13)
+                  .fontColor($r('app.color.text'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(`${source.enabled ? '启用中' : '已停用'} · ${source.origin}`)
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_secondary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .margin({ top: 2 })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+              .margin({ left: 8 })
+              Button(source.enabled ? '停用' : '启用')
+                .fontSize(11)
+                .height(30)
+                .backgroundColor($r('app.color.card'))
+                .fontColor($r('app.color.text'))
+                .onClick(() => {
+                  void this.toggleSourceEnabled(source);
+                })
+              Button('删除')
+                .fontSize(11)
+                .height(30)
+                .margin({ left: 6 })
+                .backgroundColor($r('app.color.card'))
+                .fontColor($r('app.color.warning'))
+                .onClick(() => {
+                  this.requestDeleteSource(source);
+                })
+            }
+            .width('100%')
+            .padding(10)
+            .backgroundColor($r('app.color.card'))
+            .borderRadius(10)
+            .margin({ bottom: 6 })
+            .alignItems(VerticalAlign.Center)
+          }, (source: SourceRecord) => source.id)
         }
         Text('导入外部画廊 / 图源 / 插件')
           .fontSize(16)
@@ -1667,6 +1866,143 @@ struct Index {
   }
 
   @Builder
+  SourceContentPane() {
+    Column() {
+      // 顶部搜索区：随漫画流向下滚动收起，向上滚动随滑动展开。
+      Column() {
+        Row() {
+          Button('‹ 返回')
+            .fontSize(12)
+            .height(34)
+            .backgroundColor($r('app.color.card'))
+            .fontColor($r('app.color.text'))
+            .onClick(() => {
+              this.browsingSourceId = '';
+              this.sourceChromeCollapse = 0;
+            })
+          Text(this.browsingSourceName())
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text'))
+            .margin({ left: 10 })
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .margin({ bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+        Row() {
+          TextInput({ text: this.searchQuery, placeholder: '搜索漫画' })
+            .layoutWeight(1)
+            .height(40)
+            .onChange((value: string) => {
+              this.searchQuery = value;
+            })
+          Button('搜索')
+            .fontSize(12)
+            .height(40)
+            .margin({ left: 6 })
+            .backgroundColor($r('app.color.primary'))
+            .fontColor(Color.White)
+            .onClick(() => {
+              void this.browse(2, true);
+            })
+        }
+        .width('100%')
+        .margin({ top: 8 })
+        Row() {
+          Button('热门')
+            .fontSize(12)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor($r('app.color.card'))
+            .fontColor($r('app.color.text'))
+            .onClick(() => {
+              void this.browse(0, true);
+            })
+          Button('最新')
+            .fontSize(12)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor($r('app.color.card'))
+            .fontColor($r('app.color.text'))
+            .onClick(() => {
+              void this.browse(1, true);
+            })
+          Button('加载更多')
+            .fontSize(12)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor($r('app.color.card'))
+            .fontColor($r('app.color.text'))
+            .onClick(() => {
+              void this.browse(this.browseMode, false);
+            })
+          Button('保存搜索')
+            .fontSize(12)
+            .height(36)
+            .layoutWeight(1)
+            .backgroundColor($r('app.color.card'))
+            .fontColor($r('app.color.text'))
+            .onClick(() => {
+              void this.saveCurrentSearch();
+            })
+        }
+        .width('100%')
+        .margin({ top: 8 })
+        TextInput({ text: this.newSearchName, placeholder: '保存搜索名称（可选）' })
+          .width('100%')
+          .height(38)
+          .margin({ top: 8 })
+          .onChange((value: string) => {
+            this.newSearchName = value;
+          })
+      }
+      .width('100%')
+      .height(SOURCE_HEADER_FULL_HEIGHT * (1 - this.sourceChromeCollapse))
+      .padding({ left: 12, right: 12, top: 12 })
+      .clip(true)
+      .alignItems(HorizontalAlign.Start)
+      if (this.browseError.length > 0) {
+        Text(this.browseError)
+          .fontSize(12)
+          .fontColor($r('app.color.warning'))
+          .width('100%')
+          .padding({ left: 12, right: 12 })
+          .margin({ top: 8 })
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      if (this.browseResults.length === 0) {
+        Column() {
+          this.EmptyState()
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else {
+        Grid() {
+          ForEach(this.browseResults, (manga: Manga) => {
+            GridItem() {
+              this.MangaCard(manga)
+            }
+          }, (manga: Manga) => `${manga.url}-${manga.title}`)
+        }
+        .columnsTemplate(this.gridColumns())
+        .columnsGap(10)
+        .rowsGap(10)
+        .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        .layoutWeight(1)
+        .onDidScroll((scrollOffset: number) => {
+          this.handleSourceContentScroll(scrollOffset);
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   MorePane() {
     Scroll() {
       Column() {
@@ -1675,6 +2011,25 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text'))
           .margin({ bottom: 8 })
+        Row() {
+          Text('暗色模式')
+            .fontSize(13)
+            .fontColor($r('app.color.text'))
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.darkMode })
+            .selectedColor($r('app.color.primary'))
+            .onChange((isOn: boolean) => {
+              if (isOn !== this.darkMode) {
+                void this.setDarkMode(isOn);
+              }
+            })
+        }
+        .width('100%')
+        .height(46)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor($r('app.color.card'))
+        .borderRadius(10)
+        .margin({ bottom: 10 })
         Row() {
           Button(`阅读模式：${this.reader.mode === ReaderMode.PAGED ? '分页' : (this.reader.mode === ReaderMode.VERTICAL ? '垂直' : '条漫')}`)
             .fontSize(12)
@@ -1827,41 +2182,24 @@ struct Index {
             .fontColor($r('app.color.warning'))
             .margin({ top: 4 })
         }, (error: UpdateError) => `${error.sourceId}-${error.mangaId}`)
-        Text('图源管理')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text'))
-          .margin({ top: 16 })
-        ForEach(this.sources, (source: SourceRecord) => {
-          Row() {
-            Text(`${source.name} · ${source.origin}`)
-              .fontSize(12)
-              .fontColor($r('app.color.text'))
-              .layoutWeight(1)
-            Button(source.enabled ? '停用' : '启用')
-              .fontSize(11)
-              .height(30)
-              .backgroundColor($r('app.color.card'))
-              .fontColor($r('app.color.text'))
-              .onClick(() => {
-                void this.toggleSourceEnabled(source);
-              })
-            Button('删除')
-              .fontSize(11)
-              .height(30)
-              .margin({ left: 6 })
-              .backgroundColor($r('app.color.card'))
-              .fontColor($r('app.color.warning'))
-              .onClick(() => {
-                this.requestDeleteSource(source);
-              })
-          }
-          .width('100%')
-          .padding(8)
-          .backgroundColor($r('app.color.card'))
-          .borderRadius(8)
-          .margin({ top: 6 })
-        }, (source: SourceRecord) => source.id)
+        Row() {
+          Text('图源管理')
+            .fontSize(14)
+            .fontColor($r('app.color.text'))
+            .layoutWeight(1)
+          Text('›')
+            .fontSize(18)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .padding(12)
+        .backgroundColor($r('app.color.card'))
+        .borderRadius(10)
+        .margin({ top: 16 })
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.sourceManageVisible = true;
+        })
         Text('原生迁移说明')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
@@ -1884,7 +2222,7 @@ struct Index {
   DetailPane() {
     Column() {
       if (this.currentManga === undefined) {
-        this.EmptyState('在书架或搜索结果中选择一部漫画')
+        this.EmptyState()
       } else {
         Scroll() {
           Column() {
@@ -2003,7 +2341,7 @@ struct Index {
             .width('100%')
             .margin({ top: 12 })
             if (this.filteredChapters().length === 0) {
-              this.EmptyState('暂无章节，点击「拉取章节」同步或使用本地导入')
+              this.EmptyState()
             } else {
               ForEach(this.filteredChapters(), (chapter: Chapter) => {
                 Column() {
@@ -2230,7 +2568,12 @@ struct Index {
             this.ContentPane()
           }
           .layoutWeight(1)
-          this.BottomNav()
+          Stack({ alignContent: Alignment.Bottom }) {
+            this.BottomNav()
+          }
+          .width('100%')
+          .height(BOTTOM_NAV_HEIGHT * (1 - this.sourceChromeCollapse))
+          .clip(true)
         }
       }
       .width('100%')

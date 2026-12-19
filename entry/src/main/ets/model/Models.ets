@@ -27,10 +27,9 @@ export enum ReadingDirection {
 
 export enum TabKey {
   LIBRARY = 0,
-  UPDATES = 1,
-  HISTORY = 2,
-  BROWSE = 3,
-  MORE = 4
+  HISTORY = 1,
+  BROWSE = 2,
+  MORE = 3
 }
 
 export interface Manga {
