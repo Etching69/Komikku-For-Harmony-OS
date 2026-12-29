@@ -178,14 +178,14 @@ export class PluginImporter {
 
   private async readTextFromUri(uri: string): Promise<string> {
     try {
-      return fileIo.readTextSync(uri);
+      return await fileIo.readText(uri);
     } catch (_err) {
       // 某些文件选择器返回的是 content URI，回退到 fd + UTF-8 解码。
     }
     let file: fileIo.File | undefined = undefined;
     try {
-      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-      const stat: fileIo.Stat = fileIo.statSync(file.fd);
+      file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+      const stat: fileIo.Stat = await fileIo.stat(file.fd);
       const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
       await fileIo.read(file.fd, buffer);
       const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
@@ -194,7 +194,7 @@ export class PluginImporter {
       throw new Error(`读取文件失败: ${errorText(err as Object)}`);
     } finally {
       if (file !== undefined) {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       }
     }
   }
