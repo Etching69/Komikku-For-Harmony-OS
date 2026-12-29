@@ -239,11 +239,11 @@ export class AppServices {
       let file: fileIo.File | undefined = undefined;
       try {
         const mode: number = fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC;
-        file = fileIo.openSync(path, mode);
-        fileIo.writeSync(file.fd, descrambled);
+        file = await fileIo.open(path, mode);
+        await fileIo.write(file.fd, descrambled);
       } finally {
         if (file !== undefined) {
-          fileIo.closeSync(file);
+          await fileIo.close(file);
         }
       }
       result.push(path);
